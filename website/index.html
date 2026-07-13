@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ScanIn — QR Attendance</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><span class="brand-mark">◱</span><span class="brand-text">ScanIn</span></div>
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="scan">Scan</button>
+    <button class="tab-btn" data-tab="students">Students</button>
+    <button class="tab-btn" data-tab="records">Records</button>
+  </nav>
+</header>
+
+<main class="wrap">
+
+  <!-- ===== SCAN TAB ===== -->
+  <section id="tab-scan" class="tab-panel">
+    <div id="secureWarning" class="notice notice-warn hidden">
+      Camera access needs a secure page (<span class="mono">https://</span>, or a
+      <span class="mono">localhost</span> address). If this is a local
+      file, camera won't be allowed by the browser.
+    </div>
+    <div id="supportWarning" class="notice notice-warn hidden">
+      This browser doesn't support built-in barcode scanning
+      (<span class="mono">BarcodeDetector</span> API). Chrome on Android works well.
+    </div>
+    <div id="noRosterWarning" class="notice notice-warn hidden">
+      No students registered on this device yet — add students on the Students tab first, so scanned IDs have something to match against.
+    </div>
+
+    <div class="scan-layout">
+      <div class="scan-frame-wrap">
+        <video id="video" playsinline muted></video>
+        <div class="scan-brackets">
+          <span class="bracket tl"></span><span class="bracket tr"></span>
+          <span class="bracket bl"></span><span class="bracket br"></span>
+          <div class="scan-line"></div>
+        </div>
+        <button id="startBtn" class="btn btn-primary start-btn">Start camera</button>
+      </div>
+
+      <div class="scan-side">
+        <div id="scanStatus" class="scan-status scan-status-idle">
+          <p class="scan-status-title">Hold up a student ID</p>
+          <p class="scan-status-sub">Scans the barcode already printed on the card — nothing extra to generate.</p>
+        </div>
+        <div class="scan-log">
+          <p class="scan-log-title">This session</p>
+          <ul id="scanLogList" class="scan-log-list"></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== STUDENTS TAB ===== -->
+  <section id="tab-students" class="tab-panel hidden">
+    <div class="panel">
+      <div class="panel-head"><h2>Register a student</h2></div>
+      <form id="addForm" class="add-form">
+        <div class="field-row">
+          <div class="field">
+            <label for="nameInput">Full name</label>
+            <input type="text" id="nameInput" required placeholder="e.g. Lily Gogoi">
+          </div>
+          <div class="field">
+            <label for="idInput">Student ID (from the card's barcode)</label>
+            <input type="text" id="idInput" required placeholder="Scan below, or type it in">
+          </div>
+        </div>
+        <div class="register-scan-row">
+          <button type="button" id="registerScanBtn" class="btn btn-ghost">📷 Scan ID card to fill this in</button>
+          <span id="registerScanStatus" class="register-scan-status"></span>
+        </div>
+        <div id="registerScanFrame" class="register-scan-frame hidden">
+          <video id="registerVideo" playsinline muted></video>
+        </div>
+        <button type="submit" class="btn btn-primary">Add student</button>
+      </form>
+      <p id="addStatus" class="load-status"></p>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Registered students</h2>
+        <input type="text" id="rosterSearch" placeholder="Search name or ID...">
+      </div>
+      <table class="data-table">
+        <thead><tr><th>Student ID</th><th>Name</th><th></th></tr></thead>
+        <tbody id="rosterTableBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ===== RECORDS TAB ===== -->
+  <section id="tab-records" class="tab-panel hidden">
+    <section id="statsRow" class="stat-row">
+      <div class="stat-card">
+        <p class="stat-label">Students</p>
+        <p class="stat-value" id="statStudents">0</p>
+      </div>
+      <div class="stat-card">
+        <p class="stat-label">Sessions logged</p>
+        <p class="stat-value" id="statDays">0</p>
+      </div>
+      <div class="stat-card">
+        <p class="stat-label">Present on selected date</p>
+        <p class="stat-value stat-accent" id="statPresentToday">0 / 0</p>
+      </div>
+    </section>
+
+    <section id="alertBlock" class="alert-block hidden">
+      <p class="alert-title">⚠ Low attendance — below <span id="thresholdLabel">75</span>%</p>
+      <ul id="alertList" class="alert-list"></ul>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Attendance for</h2>
+        <select id="dateSelect"></select>
+        <input type="text" id="searchBox" placeholder="Search name or ID...">
+        <span class="spacer"></span>
+        <label class="threshold-label">Low-attendance threshold
+          <input type="number" id="thresholdInput" value="75" min="0" max="100"> %
+        </label>
+      </div>
+      <table class="data-table">
+        <thead><tr><th>Student ID</th><th>Name</th><th>Present today?</th><th>Time</th><th>Overall %</th></tr></thead>
+        <tbody id="recordsTableBody"></tbody>
+      </table>
+      <div class="records-actions">
+        <button id="exportBtn" class="btn btn-ghost">Export attendance.csv ↓</button>
+        <button id="clearBtn" class="btn btn-danger">Clear all attendance data</button>
+      </div>
+    </section>
+  </section>
+
+</main>
+
+<script src="shared.js"></script>
+<script src="script.js"></script>
+</body>
+</html>

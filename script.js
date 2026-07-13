@@ -54,6 +54,12 @@ function logScan(text, level) {
 
 $("startBtn").addEventListener("click", () => startCamera("video", "startBtn", handleAttendanceScan));
 
+// How often (ms) to run barcode detection. Every animation frame (~16ms)
+// is overkill for BarcodeDetector and can choke slower phones badly enough
+// that detect() never gets a chance to actually resolve -- ~150ms is
+// plenty responsive and much lighter on the CPU.
+const DETECT_INTERVAL_MS = 150;
+
 async function startCamera(videoId, btnId, onDetect) {
   if (!window.isSecureContext) {
     $("secureWarning").classList.remove("hidden");
@@ -63,15 +69,46 @@ async function startCamera(videoId, btnId, onDetect) {
     $("supportWarning").classList.remove("hidden");
     return null;
   }
+
+  // Only ask the detector for formats this specific browser/phone actually
+  // supports. Asking for even one unsupported format can make the detector
+  // fail to do anything at all, with no visible error -- which looks
+  // exactly like "camera's on, but nothing ever gets detected."
+  let formats = ID_CARD_BARCODE_FORMATS;
+  try {
+    if (typeof BarcodeDetector.getSupportedFormats === "function") {
+      const supported = await BarcodeDetector.getSupportedFormats();
+      const usable = ID_CARD_BARCODE_FORMATS.filter((f) => supported.includes(f));
+      if (usable.length === 0) {
+        setScanStatus(
+          "danger",
+          "No supported barcode formats",
+          "This browser reports no support for any ID-card barcode format. Try Chrome on Android."
+        );
+        return null;
+      }
+      formats = usable;
+    }
+  } catch (err) {
+    logScan(`Format check failed: ${err.message}`, "err");
+  }
+
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: "environment" } },
+      video: {
+        facingMode: { ideal: "environment" },
+        // Ask for a decent-sized frame so there's actual detail left to
+        // zoom into -- small barcodes need real pixels, not just a wide shot.
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
+      },
     });
     const video = $(videoId);
     video.srcObject = stream;
     await video.play();
     if (btnId) $(btnId).classList.add("hidden");
-    runDetectionLoop(video, onDetect);
+    if (videoId === "video") setupZoom(stream);
+    runDetectionLoop(video, onDetect, formats);
     return stream;
   } catch (err) {
     setScanStatus("danger", "Camera error", "Couldn't access the camera: " + err.message);
@@ -79,21 +116,74 @@ async function startCamera(videoId, btnId, onDetect) {
   }
 }
 
-function runDetectionLoop(video, onDetect) {
-  const detector = new BarcodeDetector({ formats: ID_CARD_BARCODE_FORMATS });
-  let active = true;
+/* -- zoom control, for reading small barcodes tucked on a card -- */
+function setupZoom(stream) {
+  const track = stream.getVideoTracks()[0];
+  const slider = $("zoomSlider");
+  const control = $("zoomControl");
+  if (!track || !track.getCapabilities) {
+    control.classList.add("hidden");
+    return;
+  }
+  const caps = track.getCapabilities();
+  if (!caps.zoom) {
+    // No native camera zoom exposed -- fall back to CSS zoom (crops +
+    // scales the video element). Not as sharp as optical/sensor zoom, but
+    // still helps a lot for a small barcode filling only part of the frame.
+    slider.min = "1";
+    slider.max = "4";
+    slider.step = "0.1";
+    slider.value = "1";
+    control.classList.remove("hidden");
+    slider.oninput = () => {
+      $("video").style.transform = `scale(${slider.value})`;
+    };
+    return;
+  }
+  slider.min = caps.zoom.min;
+  slider.max = caps.zoom.max;
+  slider.step = caps.zoom.step || 0.1;
+  slider.value = track.getSettings().zoom || caps.zoom.min;
+  control.classList.remove("hidden");
+  slider.oninput = () => {
+    track.applyConstraints({ advanced: [{ zoom: Number(slider.value) }] }).catch(() => {});
+  };
+}
+
+function runDetectionLoop(video, onDetect, formats) {
+  let detector;
+  try {
+    detector = new BarcodeDetector({ formats });
+  } catch (err) {
+    setScanStatus("danger", "Scanner failed to start", "BarcodeDetector error: " + err.message);
+    logScan(`Detector init failed: ${err.message}`, "err");
+    return;
+  }
+
   video.dataset.stopLoop = "0";
-  const loop = async () => {
+  let consecutiveErrors = 0;
+
+  const tick = async () => {
     if (video.dataset.stopLoop === "1") return;
     try {
       const codes = await detector.detect(video);
+      consecutiveErrors = 0;
       if (codes.length) onDetect(codes[0].rawValue);
-    } catch {
-      /* transient — keep looping */
+    } catch (err) {
+      consecutiveErrors++;
+      // A handful of transient errors is normal (frame not ready yet etc),
+      // but if detect() is failing on basically every attempt, something's
+      // actually wrong -- surface it instead of silently looping forever.
+      if (consecutiveErrors === 20) {
+        setScanStatus("danger", "Scanner having trouble", "Detection keeps failing: " + err.message);
+        logScan(`Repeated detect() errors: ${err.message}`, "err");
+      }
     }
-    requestAnimationFrame(loop);
+    if (video.dataset.stopLoop !== "1") {
+      setTimeout(tick, DETECT_INTERVAL_MS);
+    }
   };
-  loop();
+  tick();
 }
 
 function handleAttendanceScan(rawValue) {

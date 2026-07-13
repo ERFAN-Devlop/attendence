@@ -82,6 +82,17 @@ input{ font-family: inherit; }
 @keyframes pulseRed{ 0%{ transform: scale(1); } 40%{ transform: scale(1.12); } 100%{ transform: scale(1); } }
 .start-btn{ position:absolute; bottom: 16px; left: 50%; transform: translateX(-50%); }
 
+.zoom-control{
+  position:absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+  display:flex; align-items:center; gap: 8px; background: rgba(15,18,38,0.72);
+  border: 1px solid var(--border); border-radius: 999px; padding: 8px 16px;
+  backdrop-filter: blur(4px); width: min(80%, 320px);
+}
+.zoom-label{ font-size: 14px; color: var(--text); flex-shrink: 0; }
+.zoom-control input[type="range"]{
+  flex: 1; accent-color: var(--signal); height: 4px;
+}
+
 .scan-side{ display:flex; flex-direction: column; gap: 16px; }
 .scan-status{ border-radius: var(--radius); padding: 16px; border: 1px solid var(--border); background: var(--ink-2); }
 .scan-status-title{ font-family: var(--display); font-weight: 700; font-size: 15px; margin: 0 0 4px; }
