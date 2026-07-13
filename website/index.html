@@ -28,8 +28,7 @@
       file, camera won't be allowed by the browser.
     </div>
     <div id="supportWarning" class="notice notice-warn hidden">
-      This browser doesn't support built-in barcode scanning
-      (<span class="mono">BarcodeDetector</span> API). Chrome on Android works well.
+      This browser's scanning library didn't load. Check your internet connection and reload the page.
     </div>
     <div id="noRosterWarning" class="notice notice-warn hidden">
       No students registered on this device yet — add students on the Students tab first, so scanned IDs have something to match against.
@@ -42,6 +41,11 @@
           <span class="bracket tl"></span><span class="bracket tr"></span>
           <span class="bracket bl"></span><span class="bracket br"></span>
           <div class="scan-line"></div>
+        </div>
+        <div id="zoomControl" class="zoom-control hidden">
+          <span class="zoom-label">🔍−</span>
+          <input type="range" id="zoomSlider" min="1" max="1" step="0.1" value="1">
+          <span class="zoom-label">+</span>
         </div>
         <button id="startBtn" class="btn btn-primary start-btn">Start camera</button>
       </div>
@@ -143,6 +147,7 @@
 
 </main>
 
+<script src="https://unpkg.com/@zxing/library@0.20.0/umd/index.min.js"></script>
 <script src="shared.js"></script>
 <script src="script.js"></script>
 </body>

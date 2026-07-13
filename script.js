@@ -1,7 +1,7 @@
-// Plain JS, no frameworks, no server. Reads the barcode ALREADY printed on
-// a student's real college ID card (via the browser's built-in
-// BarcodeDetector — no external libraries) and matches it against a roster
-// registered on this device. Attendance lives in localStorage.
+// Reads the barcode ALREADY printed on a student's real college ID card
+// (via the ZXing scanning library, loaded from a CDN in index.html) and
+// matches it against a roster registered on this device. Attendance lives
+// in localStorage. No backend -- everything else is plain JS.
 
 const $ = (id) => document.getElementById(id);
 
@@ -26,8 +26,7 @@ function checkRosterWarning() {
 }
 
 /* =========================================================== SCAN TAB */
-let scanStream = null;
-let scanning = false;
+let mainScanControls = null;
 let lastScanned = null;
 let lastScannedAt = 0;
 const SCAN_COOLDOWN_MS = 4000;
@@ -52,64 +51,75 @@ function logScan(text, level) {
   $("scanLogList").prepend(li);
 }
 
-$("startBtn").addEventListener("click", () => startCamera("video", "startBtn", handleAttendanceScan));
+$("startBtn").addEventListener("click", async () => {
+  mainScanControls = await startCamera("video", "startBtn", handleAttendanceScan);
+});
 
-// How often (ms) to run barcode detection. Every animation frame (~16ms)
-// is overkill for BarcodeDetector and can choke slower phones badly enough
-// that detect() never gets a chance to actually resolve -- ~150ms is
-// plenty responsive and much lighter on the CPU.
-const DETECT_INTERVAL_MS = 150;
+// Map our format names to ZXing's format enum. ZXing is a pure-JS scanner
+// (no dependency on a browser/OS barcode component that might not be
+// installed/downloaded) so it works reliably across phones and browsers,
+// including ones where the native BarcodeDetector API silently detects
+// nothing at all.
+const ZXING_FORMAT_MAP = {
+  qr_code: "QR_CODE",
+  code_128: "CODE_128",
+  code_39: "CODE_39",
+  code_93: "CODE_93",
+  ean_13: "EAN_13",
+  ean_8: "EAN_8",
+  pdf417: "PDF_417",
+  data_matrix: "DATA_MATRIX",
+  itf: "ITF",
+};
+
+function buildZxingHints() {
+  const hints = new Map();
+  if (window.ZXing) {
+    const formats = ID_CARD_BARCODE_FORMATS
+      .map((f) => ZXing.BarcodeFormat[ZXING_FORMAT_MAP[f]])
+      .filter((f) => f !== undefined);
+    hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, formats);
+    hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+  }
+  return hints;
+}
 
 async function startCamera(videoId, btnId, onDetect) {
   if (!window.isSecureContext) {
     $("secureWarning").classList.remove("hidden");
     return null;
   }
-  if (!("BarcodeDetector" in window)) {
-    $("supportWarning").classList.remove("hidden");
+  if (!window.ZXing) {
+    setScanStatus(
+      "danger",
+      "Scanner library didn't load",
+      "Check your internet connection, then reload the page and try again."
+    );
     return null;
   }
 
-  // Only ask the detector for formats this specific browser/phone actually
-  // supports. Asking for even one unsupported format can make the detector
-  // fail to do anything at all, with no visible error -- which looks
-  // exactly like "camera's on, but nothing ever gets detected."
-  let formats = ID_CARD_BARCODE_FORMATS;
-  try {
-    if (typeof BarcodeDetector.getSupportedFormats === "function") {
-      const supported = await BarcodeDetector.getSupportedFormats();
-      const usable = ID_CARD_BARCODE_FORMATS.filter((f) => supported.includes(f));
-      if (usable.length === 0) {
-        setScanStatus(
-          "danger",
-          "No supported barcode formats",
-          "This browser reports no support for any ID-card barcode format. Try Chrome on Android."
-        );
-        return null;
-      }
-      formats = usable;
-    }
-  } catch (err) {
-    logScan(`Format check failed: ${err.message}`, "err");
-  }
+  const codeReader = new ZXing.BrowserMultiFormatReader(buildZxingHints());
+  const constraints = {
+    video: {
+      facingMode: { ideal: "environment" },
+      // Ask for a decent-sized frame so there's actual detail left to
+      // zoom into -- small barcodes need real pixels, not just a wide shot.
+      width: { ideal: 1920 },
+      height: { ideal: 1080 },
+    },
+  };
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: { ideal: "environment" },
-        // Ask for a decent-sized frame so there's actual detail left to
-        // zoom into -- small barcodes need real pixels, not just a wide shot.
-        width: { ideal: 1920 },
-        height: { ideal: 1080 },
-      },
+    const controls = await codeReader.decodeFromConstraints(constraints, videoId, (result, err) => {
+      // ZXing calls this on every frame -- err is a routine "nothing found
+      // this frame" (NotFoundException) almost every time. Only a result
+      // means something was actually decoded.
+      if (result) onDetect(result.getText());
     });
-    const video = $(videoId);
-    video.srcObject = stream;
-    await video.play();
     if (btnId) $(btnId).classList.add("hidden");
-    if (videoId === "video") setupZoom(stream);
-    runDetectionLoop(video, onDetect, formats);
-    return stream;
+    const video = $(videoId);
+    if (videoId === "video" && video.srcObject) setupZoom(video.srcObject);
+    return controls;
   } catch (err) {
     setScanStatus("danger", "Camera error", "Couldn't access the camera: " + err.message);
     return null;
@@ -148,42 +158,6 @@ function setupZoom(stream) {
   slider.oninput = () => {
     track.applyConstraints({ advanced: [{ zoom: Number(slider.value) }] }).catch(() => {});
   };
-}
-
-function runDetectionLoop(video, onDetect, formats) {
-  let detector;
-  try {
-    detector = new BarcodeDetector({ formats });
-  } catch (err) {
-    setScanStatus("danger", "Scanner failed to start", "BarcodeDetector error: " + err.message);
-    logScan(`Detector init failed: ${err.message}`, "err");
-    return;
-  }
-
-  video.dataset.stopLoop = "0";
-  let consecutiveErrors = 0;
-
-  const tick = async () => {
-    if (video.dataset.stopLoop === "1") return;
-    try {
-      const codes = await detector.detect(video);
-      consecutiveErrors = 0;
-      if (codes.length) onDetect(codes[0].rawValue);
-    } catch (err) {
-      consecutiveErrors++;
-      // A handful of transient errors is normal (frame not ready yet etc),
-      // but if detect() is failing on basically every attempt, something's
-      // actually wrong -- surface it instead of silently looping forever.
-      if (consecutiveErrors === 20) {
-        setScanStatus("danger", "Scanner having trouble", "Detection keeps failing: " + err.message);
-        logScan(`Repeated detect() errors: ${err.message}`, "err");
-      }
-    }
-    if (video.dataset.stopLoop !== "1") {
-      setTimeout(tick, DETECT_INTERVAL_MS);
-    }
-  };
-  tick();
 }
 
 function handleAttendanceScan(rawValue) {
@@ -285,21 +259,21 @@ $("addForm").addEventListener("submit", (e) => {
 });
 
 /* -- camera-assisted "scan the card once to fill in the ID field" -- */
-let registerStream = null;
+let registerScanControls = null;
 
 $("registerScanBtn").addEventListener("click", async () => {
-  if (registerStream) {
+  if (registerScanControls) {
     stopRegisterScan();
     return;
   }
   $("registerScanFrame").classList.remove("hidden");
   $("registerScanStatus").textContent = "Point the camera at the ID card's barcode…";
-  registerStream = await startCamera("registerVideo", null, (rawValue) => {
+  registerScanControls = await startCamera("registerVideo", null, (rawValue) => {
     $("idInput").value = rawValue.trim();
     $("registerScanStatus").textContent = "Captured — you can edit it above if needed.";
     stopRegisterScan();
   });
-  if (registerStream) {
+  if (registerScanControls) {
     $("registerScanBtn").textContent = "Stop scanning";
   } else {
     $("registerScanFrame").classList.add("hidden");
@@ -307,11 +281,9 @@ $("registerScanBtn").addEventListener("click", async () => {
 });
 
 function stopRegisterScan() {
-  const video = $("registerVideo");
-  video.dataset.stopLoop = "1";
-  if (registerStream) {
-    registerStream.getTracks().forEach((t) => t.stop());
-    registerStream = null;
+  if (registerScanControls) {
+    registerScanControls.stop();
+    registerScanControls = null;
   }
   $("registerScanFrame").classList.add("hidden");
   $("registerScanBtn").textContent = "📷 Scan ID card to fill this in";
